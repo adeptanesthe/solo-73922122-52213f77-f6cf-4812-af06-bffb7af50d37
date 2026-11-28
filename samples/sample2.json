@@ -1,0 +1,70 @@
+{
+  "name": "互持样例二（封闭组与精确边界）",
+  "description": "丙公司已知占比恰为 7500 bp，封闭组Z 的 2000 bp 计入未知，最不利 9500 bp。限额 9500 bp 可放行（恰好等于限额），限额 7500 bp 待披露，限额 7499 bp 超限。",
+  "funds": [
+    {
+      "name": "母基金M",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "子基金N",
+          "weight_bp": 5000
+        },
+        {
+          "kind": "fund",
+          "name": "封闭组Z-1",
+          "weight_bp": 2000
+        },
+        {
+          "kind": "issuer",
+          "name": "丙公司",
+          "weight_bp": 2500
+        },
+        {
+          "kind": "issuer",
+          "name": "丁公司",
+          "weight_bp": 500
+        }
+      ]
+    },
+    {
+      "name": "子基金N",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "issuer",
+          "name": "丙公司",
+          "weight_bp": 10000
+        }
+      ]
+    },
+    {
+      "name": "封闭组Z-1",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "封闭组Z-2",
+          "weight_bp": 10000
+        }
+      ]
+    },
+    {
+      "name": "封闭组Z-2",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "封闭组Z-1",
+          "weight_bp": 10000
+        }
+      ]
+    }
+  ],
+  "check": {
+    "root": "母基金M",
+    "issuer": "丙公司",
+    "limit_bp": 9500
+  }
+}

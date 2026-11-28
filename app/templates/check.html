@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}核查 · {{ record.name }}{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h1>核查：{{ record.name }}</h1>
+      <p class="muted">
+        共 {{ portfolio.funds|length }} 只基金；
+        {% set undisclosed = portfolio.funds|selectattr('disclosed', 'equalto', false)|list %}
+        {% if undisclosed %}
+          暂缺披露 {{ undisclosed|length }} 只（{{ undisclosed|map(attribute='name')|join('、') }}）
+        {% else %}
+          全部已披露
+        {% endif %}
+      </p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="{{ url_for('edit_portfolio', pid=record.id) }}">编辑持仓</a>
+      <a class="btn" href="{{ url_for('export_portfolio', pid=record.id) }}">导出持仓 JSON</a>
+    </div>
+  </div>
+
+  {% if errors %}
+    <div class="alert error">
+      <strong>未执行核查，请修正以下问题：</strong>
+      <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('run_evaluation', pid=record.id) }}" class="check-form">
+    <div class="form-row">
+      <label for="root">母基金</label>
+      <select id="root" name="root" required>
+        <option value="">请选择</option>
+        {% for fund in portfolio.funds if fund.disclosed %}
+          <option value="{{ fund.name }}" {% if values.root == fund.name %}selected{% endif %}>{{ fund.name }}</option>
+        {% endfor %}
+      </select>
+      <span class="hint">仅已披露基金可作为穿透起点</span>
+    </div>
+    <div class="form-row">
+      <label for="issuer">股票发行人</label>
+      <input id="issuer" name="issuer" type="text" maxlength="80" list="issuer-options"
+             value="{{ values.issuer }}" required placeholder="发行人名称">
+      <datalist id="issuer-options">
+        {% for name in issuers %}<option value="{{ name }}"></option>{% endfor %}
+      </datalist>
+      <span class="hint">可直接输入新发行人名称</span>
+    </div>
+    <div class="form-row">
+      <label for="limit">限额（bp）</label>
+      <input id="limit" name="limit_bp" type="text" inputmode="numeric" maxlength="5"
+             value="{{ values.limit_bp }}" required placeholder="如 2000 表示 20.00%">
+      <span class="hint">0–10000 的整数基点</span>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="btn primary">执行穿透核查</button>
+    </div>
+  </form>
+</section>
+
+<section class="card">
+  <h2>持仓概览</h2>
+  <table class="table compact">
+    <thead><tr><th>基金</th><th>披露</th><th>持仓笔数</th><th>权重合计</th></tr></thead>
+    <tbody>
+    {% for fund in portfolio.funds %}
+      <tr>
+        <td>{{ fund.name }}</td>
+        <td>{% if fund.disclosed %}<span class="badge badge-ok">已披露</span>{% else %}<span class="badge badge-warn">暂缺披露</span>{% endif %}</td>
+        <td>{{ fund.holdings|length }}</td>
+        <td class="mono">{% if fund.disclosed %}{{ fund.holdings|sum(attribute='weight_bp') }} bp{% else %}未知{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+{% if evaluations %}
+<section class="card">
+  <h2>本组合既往核查</h2>
+  <table class="table compact">
+    <thead><tr><th>时间（UTC）</th><th>母基金</th><th>发行人</th><th>限额</th><th>结论</th><th></th></tr></thead>
+    <tbody>
+    {% for e in evaluations %}
+      <tr>
+        <td class="mono small">{{ e.created_at }}</td>
+        <td>{{ e.root }}</td>
+        <td>{{ e.issuer }}</td>
+        <td class="mono">{{ e.limit_bp }} bp</td>
+        <td><span class="badge badge-{{ e.conclusion|lower }}">{{ {'OVER':'超限','PASS':'可放行','PENDING':'待披露'}[e.conclusion] }}</span></td>
+        <td class="right"><a href="{{ url_for('view_evaluation', eid=e.id) }}">查看</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

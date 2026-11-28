@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>调仓前发行人持仓占比核查</h1>
+  <p>
+    录入至多 16 只基金的合成持仓（每只已披露基金权重合计 10000 bp），选择母基金、股票发行人和整数基点限额。
+    系统按持仓权重逐层穿透，互持组如有对外持仓则继续穿透；已知占比、未知占比分项列示，结论按精确比例判定。
+  </p>
+  <div class="hero-actions">
+    <a class="btn primary" href="{{ url_for('new_portfolio') }}">新建合成持仓</a>
+    <a class="btn" href="#samples">从互持样例开始</a>
+  </div>
+</section>
+
+<section class="grid two">
+  <div class="card">
+    <h2>已有组合</h2>
+    {% if portfolios %}
+      <table class="table compact">
+        <thead><tr><th>组合</th><th>更新时间（UTC）</th><th></th></tr></thead>
+        <tbody>
+        {% for p in portfolios %}
+          <tr>
+            <td>{{ p.name }}</td>
+            <td class="mono small">{{ p.updated_at }}</td>
+            <td class="right"><a href="{{ url_for('check_portfolio', pid=p.id) }}">核查</a>
+              · <a href="{{ url_for('edit_portfolio', pid=p.id) }}">编辑</a></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">暂无组合。先新建一份合成持仓，或载入下方样例。</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2>最近核查</h2>
+    {% if evaluations %}
+      <table class="table compact">
+        <thead><tr><th>时间（UTC）</th><th>母基金</th><th>发行人</th><th>结论</th></tr></thead>
+        <tbody>
+        {% for e in evaluations %}
+          <tr>
+            <td class="mono small">{{ e.created_at }}</td>
+            <td>{{ e.root }}</td>
+            <td>{{ e.issuer }}</td>
+            <td><span class="badge badge-{{ e.conclusion|lower }}">{{ conclusion_labels[e.conclusion] }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="muted">暂无核查记录。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" id="samples">
+  <h2>互持样例（可试补录）</h2>
+  <p class="muted">
+    样例 1 含一只暂缺披露的基金与一个封闭互持组，可先核查、再补录被投基金持仓后重算；
+    样例 2 侧重开放式互持循环与封闭组，可用于核对穿透口径。
+  </p>
+  {% for s in samples %}
+    <div class="sample-row">
+      <div>
+        <strong>{{ s.name }}</strong>
+        {% if s.description %}<div class="muted small">{{ s.description }}</div>{% endif %}
+      </div>
+      <div class="sample-actions">
+        <a class="btn" href="{{ url_for('new_portfolio', sample=s.file) }}">载入编辑器</a>
+      </div>
+    </div>
+  {% else %}
+    <p class="muted">样例目录为空。</p>
+  {% endfor %}
+</section>
+
+<section class="card rules">
+  <h2>判定口径</h2>
+  <ul>
+    <li><strong>超限</strong>：已知占比 &gt; 限额。</li>
+    <li><strong>可放行</strong>：已知占比 ≤ 限额，且把全部未知占比都计入后仍 ≤ 限额。</li>
+    <li><strong>待披露</strong>：已知不超限，但按最不利假设会把未知计入后超过限额。</li>
+    <li>未知占比分项列示：未披露基金的整只权重、进入封闭互持组的权重。开放式互持组照常穿透。</li>
+    <li>判定使用精确比例（整数运算），页面展示值仅为四舍五入；核对时请以分数或精确 bp 为准。</li>
+  </ul>
+</section>
+{% endblock %}

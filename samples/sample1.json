@@ -1,0 +1,121 @@
+{
+  "name": "互持样例一（含未披露基金与封闭互持组）",
+  "description": "母基金A 经子基金B、C 形成开放式互持；未披露基金D 与封闭组X 计入未知。限额 2000 bp 时待披露，补录 D 后超限。",
+  "funds": [
+    {
+      "name": "母基金A",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "子基金B",
+          "weight_bp": 5000
+        },
+        {
+          "kind": "fund",
+          "name": "子基金C",
+          "weight_bp": 1500
+        },
+        {
+          "kind": "fund",
+          "name": "封闭组X-1",
+          "weight_bp": 100
+        },
+        {
+          "kind": "fund",
+          "name": "未披露基金D",
+          "weight_bp": 1500
+        },
+        {
+          "kind": "issuer",
+          "name": "甲公司",
+          "weight_bp": 250
+        },
+        {
+          "kind": "issuer",
+          "name": "乙公司",
+          "weight_bp": 1650
+        }
+      ]
+    },
+    {
+      "name": "子基金B",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "子基金C",
+          "weight_bp": 6000
+        },
+        {
+          "kind": "fund",
+          "name": "未披露基金D",
+          "weight_bp": 1000
+        },
+        {
+          "kind": "issuer",
+          "name": "甲公司",
+          "weight_bp": 1000
+        },
+        {
+          "kind": "issuer",
+          "name": "乙公司",
+          "weight_bp": 2000
+        }
+      ]
+    },
+    {
+      "name": "子基金C",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "子基金B",
+          "weight_bp": 8500
+        },
+        {
+          "kind": "issuer",
+          "name": "甲公司",
+          "weight_bp": 500
+        },
+        {
+          "kind": "issuer",
+          "name": "乙公司",
+          "weight_bp": 1000
+        }
+      ]
+    },
+    {
+      "name": "封闭组X-1",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "封闭组X-2",
+          "weight_bp": 10000
+        }
+      ]
+    },
+    {
+      "name": "封闭组X-2",
+      "disclosed": true,
+      "holdings": [
+        {
+          "kind": "fund",
+          "name": "封闭组X-1",
+          "weight_bp": 10000
+        }
+      ]
+    },
+    {
+      "name": "未披露基金D",
+      "disclosed": false,
+      "holdings": []
+    }
+  ],
+  "check": {
+    "root": "母基金A",
+    "issuer": "甲公司",
+    "limit_bp": 2000
+  }
+}

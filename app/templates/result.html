@@ -1,0 +1,240 @@
+{% extends "base.html" %}
+{% block title %}核查结果 · {{ result.root }} → {{ result.issuer }}{% endblock %}
+{% block content %}
+{% set badge_class = result.conclusion|lower %}
+
+<section class="card result-head">
+  <div class="card-head">
+    <div>
+      <h1>穿透核查结果</h1>
+      <p class="muted">
+        组合 <strong>{{ result.portfolio_input.name }}</strong> ·
+        母基金 <strong>{{ result.root }}</strong> ·
+        发行人 <strong>{{ result.issuer }}</strong> ·
+        限额 <strong class="mono">{{ result.limit_bp }} bp</strong>（{{ result.limit_bp / 100 }}%）
+        · 核查时间 {{ evaluation.created_at }}（UTC）
+      </p>
+    </div>
+    <div class="head-actions">
+      <a class="btn" href="{{ url_for('export_evaluation', eid=evaluation.id) }}">导出结果 JSON</a>
+      <a class="btn" href="{{ url_for('edit_portfolio', pid=evaluation.portfolio_id, from_eval=evaluation.id) }}">补录持仓并重算</a>
+    </div>
+  </div>
+
+  <div class="verdict verdict-{{ badge_class }}">
+    <span class="verdict-badge badge badge-{{ badge_class }}">{{ result.conclusion_label }}</span>
+    <div class="verdict-text">
+      {% if result.conclusion == 'OVER' %}
+        已知占比 {{ result.known.pct }} 已超过限额 {{ result.limit_bp }} bp。
+      {% elif result.conclusion == 'PASS' %}
+        把全部未知占比计入后，最不利占比 {{ result.worst_case.pct }} 仍未超过限额 {{ result.limit_bp }} bp。
+      {% else %}
+        已知占比 {{ result.known.pct }} 未超限，但把全部未知占比计入后 {{ result.worst_case.pct }} 会超过限额
+        {{ result.limit_bp }} bp；需待披露后再判定。
+      {% endif %}
+    </div>
+  </div>
+
+  {% if previous %}
+    <div class="compare">
+      <strong>补录前后对比：</strong>
+      上一版（{{ previous.created_at }} UTC）结论为
+      <span class="badge badge-{{ previous.conclusion|lower }}">{{ conclusion_labels[previous.conclusion] }}</span>，
+      已知占比 {{ previous.result.known.pct }}；本版已知占比 {{ result.known.pct }}，
+      未知占比 {{ result.unknown_total.pct }}，最不利 {{ result.worst_case.pct }}。
+      原结果已保留，可<a href="{{ url_for('view_evaluation', eid=previous.id) }}">回看</a>。
+    </div>
+  {% endif %}
+
+  {% if portfolio_changed %}
+    <div class="alert info">
+      该结果对应的持仓之后又被修改过。本页展示的是核查当时保存的快照，不受后续修改影响；
+      如需按当前持仓重算，请从组合页重新发起核查。
+    </div>
+  {% endif %}
+</section>
+
+<section class="grid four">
+  <div class="kpi">
+    <div class="kpi-label">已知占比</div>
+    <div class="kpi-value mono">{{ result.known.pct }}</div>
+    <div class="kpi-small mono">{{ result.known.bp }} bp · {{ result.known.ratio }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">未知占比（分项合计）</div>
+    <div class="kpi-value mono">{{ result.unknown_total.pct }}</div>
+    <div class="kpi-small mono">{{ result.unknown_total.bp }} bp</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">最不利占比（已知＋未知）</div>
+    <div class="kpi-value mono">{{ result.worst_case.pct }}</div>
+    <div class="kpi-small mono">{{ result.worst_case.bp }} bp</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">限额</div>
+    <div class="kpi-value mono">{{ result.limit_bp }} bp</div>
+    <div class="kpi-small mono">{{ (result.limit_bp / 100) }}%</div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>一、已知占比明细</h2>
+  <p class="muted small">按母基金对每只基金的穿透权重 p 乘以该基金对发行人的持仓权重计算。p 由互持关系精确求解。</p>
+  {% if result.known_rows %}
+    <table class="table">
+      <thead>
+        <tr>
+          <th>持有层级基金</th><th>发行人</th><th class="num">该基金内权重</th>
+          <th class="num">穿透权重 p</th><th class="num">对母基金占比</th>
+          <th class="num">精确值（bp）</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for row in result.known_rows %}
+        <tr>
+          <td>{{ row.fund }}</td>
+          <td>{{ row.issuer_display }}</td>
+          <td class="num mono">{{ row.weight_bp }} bp</td>
+          <td class="num mono">{{ row.p_display }}</td>
+          <td class="num mono">{{ row.contribution_pct }}</td>
+          <td class="num mono small">{{ row.contribution_ratio }} → {{ row.contribution_bp }} bp</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th colspan="4">已知占比合计</th>
+          <th class="num mono">{{ result.known.pct }}</th>
+          <th class="num mono small">{{ result.known.ratio }} → {{ result.known.bp }} bp</th>
+        </tr>
+      </tfoot>
+    </table>
+  {% else %}
+    <p class="muted">在所穿透的持仓中未发现该发行人的已知占比。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>二、未知占比分项</h2>
+  <p class="muted small">
+    未披露基金：其整只权重无法拆分；封闭互持组：组内仅有循环互持、没有对外持仓，进入该组的权重无法继续穿透。
+    开放式互持组已继续穿透，不在此列。
+  </p>
+  {% if result.unknown_items %}
+    <table class="table">
+      <thead>
+        <tr><th>分项</th><th>类型</th><th>来源（基金 / 权重 / 穿透权重）</th><th class="num">占比</th><th class="num">bp</th></tr>
+      </thead>
+      <tbody>
+      {% for item in result.unknown_items %}
+        <tr>
+          <td>
+            <strong>{{ item.label }}</strong>
+            {% if item.kind == 'closed_group' %}
+              <div class="muted small">组内成员：{{ item.members|join('、') }}</div>
+            {% endif %}
+          </td>
+          <td>
+            {% if item.kind == 'undisclosed_fund' %}
+              <span class="badge badge-warn">未披露基金</span>
+            {% else %}
+              <span class="badge badge-closed">封闭互持组</span>
+            {% endif %}
+          </td>
+          <td class="small">
+            {% for s in item.sources %}
+              <div class="mono">{{ s.fund }} · {{ s.weight_bp }} bp · p={{ s.p_display }} → {{ s.contribution_pct }}</div>
+            {% endfor %}
+          </td>
+          <td class="num mono">{{ item.pct }}</td>
+          <td class="num mono small">{{ item.bp }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <th colspan="3">未知占比合计</th>
+          <th class="num mono">{{ result.unknown_total.pct }}</th>
+          <th class="num mono small">{{ result.unknown_total.bp }} bp</th>
+        </tr>
+      </tfoot>
+    </table>
+  {% else %}
+    <p class="muted">没有未知项：全部持仓已穿透，或未知项为 0。</p>
+  {% endif %}
+</section>
+
+<section class="grid two">
+  <div class="card">
+    <h2>三、判定过程</h2>
+    <table class="table compact">
+      <tbody>
+        <tr><th>已知占比</th><td class="mono">{{ result.known.pct }}</td></tr>
+        <tr><th>限额</th><td class="mono">{{ result.limit_bp }} bp = {{ (result.limit_bp / 100) }}%</td></tr>
+        <tr><th>已知是否超限</th><td>{% if result.conclusion == 'OVER' %}是 → 直接判超限{% else %}否{% endif %}</td></tr>
+        <tr><th>已知＋全部未知</th><td class="mono">{{ result.worst_case.pct }}</td></tr>
+        <tr><th>未知计入后是否超限</th><td>{% if result.conclusion == 'OVER' %}—{% elif result.conclusion == 'PASS' %}否 → 可放行{% else %}是 → 待披露{% endif %}</td></tr>
+        <tr><th>结论</th><td><span class="badge badge-{{ badge_class }}">{{ result.conclusion_label }}</span></td></tr>
+      </tbody>
+    </table>
+    <p class="muted small">
+      精确比较：已知 {{ result.known.ratio }}，限额 {{ result.limit_bp }}/10000，
+      最不利 {{ result.worst_case.ratio }}。页面数值为四舍五入展示。
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>四、穿透核对</h2>
+    <table class="table compact">
+      <thead><tr><th>基金</th><th class="num">穿透权重 p</th></tr></thead>
+      <tbody>
+      {% for row in result.multipliers %}
+        <tr><td>{{ row.fund }}</td><td class="num mono">{{ row.p_display }} <span class="muted small">{{ row.p_ratio }}</span></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <table class="table compact">
+      <tbody>
+        <tr><th>上述发行人已知占比</th><td class="mono">{{ result.known.pct }}</td></tr>
+        <tr><th>其他发行人已知占比</th><td class="mono">{{ result.other_known.pct }}</td></tr>
+        <tr><th>未知占比</th><td class="mono">{{ result.unknown_total.pct }}</td></tr>
+        <tr><th>合计（应为 100%）</th><td class="mono">{{ result.exposure_check.pct }}
+          <span class="muted small">{{ result.exposure_check.ratio }}</span></td></tr>
+      </tbody>
+    </table>
+    {% if result.closed_groups %}
+      <p class="muted small">封闭互持组：{% for g in result.closed_groups %}{{ g.label }}{% if not loop.last %}；{% endif %}{% endfor %}</p>
+    {% endif %}
+  </div>
+</section>
+
+{% if result.warnings %}
+<section class="card">
+  <h2>提示</h2>
+  <ul class="warnings">
+    {% for w in result.warnings %}<li>{{ w }}</li>{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if history|length > 1 %}
+<section class="card">
+  <h2>同一组合、同一发行人的核查记录</h2>
+  <table class="table compact">
+    <thead><tr><th>时间（UTC）</th><th>限额</th><th>已知（精确）</th><th>未知（精确）</th><th>结论</th><th></th></tr></thead>
+    <tbody>
+    {% for e in history %}
+      <tr {% if e.id == evaluation.id %}class="current"{% endif %}>
+        <td class="mono small">{{ e.created_at }}</td>
+        <td class="mono">{{ e.limit_bp }} bp</td>
+        <td class="mono small">{{ e.known_ratio }}</td>
+        <td class="mono small">{{ e.unknown_ratio }}</td>
+        <td><span class="badge badge-{{ e.conclusion|lower }}">{{ conclusion_labels[e.conclusion] }}</span></td>
+        <td class="right">{% if e.id != evaluation.id %}<a href="{{ url_for('view_evaluation', eid=e.id) }}">查看</a>{% else %}<span class="muted small">本页</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

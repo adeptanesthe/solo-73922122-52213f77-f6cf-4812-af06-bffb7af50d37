@@ -1,0 +1,17 @@
+services:
+  web:
+    build: .
+    image: fund-lookthrough:local
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      # Replace for any shared deployment.  The default is only for local use.
+      SECRET_KEY: "${SECRET_KEY:-local-dev-secret-change-me}"
+      PORTFOLIO_DB: /data/app.db
+      SAMPLE_DIR: /srv/samples
+    volumes:
+      - app-data:/data
+    restart: unless-stopped
+
+volumes:
+  app-data:

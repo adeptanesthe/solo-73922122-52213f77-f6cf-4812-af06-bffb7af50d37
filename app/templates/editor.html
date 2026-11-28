@@ -1,0 +1,310 @@
+{% extends "base.html" %}
+{% block title %}合成持仓录入 · 母基金穿透限额核查{% endblock %}
+{% block content %}
+<section class="card">
+  <div class="card-head">
+    <div>
+      <h1>{% if mode == 'new' %}新建合成持仓{% else %}编辑合成持仓{% endif %}</h1>
+      <p class="muted">
+        最多 16 只基金。已披露基金所持股票发行人或基金按整数基点录入，合计必须为 10000 bp；
+        暂缺披露的基金不填持仓，其整只权重将作为未知项列示。
+      </p>
+    </div>
+  </div>
+
+  {% if errors %}
+    <div class="alert error">
+      <strong>未保存，请修正以下问题：</strong>
+      <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    </div>
+  {% endif %}
+
+  <div class="form-row">
+    <label for="portfolio-name">组合名称</label>
+    <input id="portfolio-name" type="text" maxlength="80" value="{{ initial.name or '' }}" placeholder="例如：母基金 A 2026-11 合成持仓">
+  </div>
+
+  <div id="fund-list" class="fund-list"></div>
+
+  <div class="editor-actions">
+    <button type="button" id="add-fund" class="btn">＋ 添加基金</button>
+    <span class="muted small">已添加 <span id="fund-count">0</span> / 16 只</span>
+  </div>
+
+  <div id="editor-errors" class="alert error" hidden>
+    <strong>本地检查未通过：</strong>
+    <ul id="editor-error-list"></ul>
+  </div>
+
+  <form method="post" id="save-form"
+        action="{% if mode == 'new' %}{{ url_for('create_portfolio') }}{% else %}{{ url_for('update_portfolio', pid=portfolio_id) }}{% endif %}">
+    <input type="hidden" name="payload" id="payload-input">
+    <input type="hidden" name="flash_key" value="{{ flash_key or '' }}">
+    <input type="hidden" name="from_eval" value="{{ from_eval or '' }}">
+    <input type="hidden" name="root" value="{{ suggested.root or '' }}">
+    <input type="hidden" name="issuer" value="{{ suggested.issuer or '' }}">
+    <input type="hidden" name="limit_bp" value="{{ suggested.limit_bp or '' }}">
+    <div class="editor-actions sticky">
+      <button type="submit" class="btn primary">
+        {% if from_eval %}保存并用新持仓重算{% else %}保存持仓{% endif %}
+      </button>
+      <a class="btn" href="{% if portfolio_id %}{{ url_for('check_portfolio', pid=portfolio_id) }}{% else %}{{ url_for('index') }}{% endif %}">取消</a>
+      {% if from_eval %}<span class="muted small">将基于同一份新持仓重算，原核查结果保留。</span>{% endif %}
+    </div>
+  </form>
+</section>
+
+<template id="fund-template">
+  <div class="fund card inset">
+    <div class="fund-head">
+      <div class="fund-title">
+        <span class="fund-index"></span>
+        <input class="fund-name" type="text" maxlength="80" placeholder="基金名称">
+      </div>
+      <label class="check"><input class="fund-disclosed" type="checkbox" checked> 已披露</label>
+      <button type="button" class="btn danger small remove-fund">删除基金</button>
+    </div>
+    <div class="undisclosed-note muted small" hidden>暂缺披露：该基金整只权重计入未知占比，不填持仓。</div>
+    <div class="holdings">
+      <table class="table">
+        <thead>
+          <tr><th style="width:9rem">类型</th><th>名称</th><th style="width:11rem">权重（bp）</th><th style="width:9rem">小计</th><th style="width:4rem"></th></tr>
+        </thead>
+        <tbody class="holding-body"></tbody>
+      </table>
+      <div class="holding-actions">
+        <button type="button" class="btn small add-holding">＋ 添加持仓</button>
+        <span class="sum-label">合计：<strong class="fund-sum">0</strong> bp
+          <span class="sum-hint"></span></span>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="holding-template">
+  <tr class="holding-row">
+    <td>
+      <select class="holding-kind">
+        <option value="issuer">股票发行人</option>
+        <option value="fund">所持基金</option>
+      </select>
+    </td>
+    <td>
+      <input class="holding-name" type="text" maxlength="80" list="fund-name-options" placeholder="名称">
+    </td>
+    <td><input class="holding-weight mono" type="text" inputmode="numeric" placeholder="整数 bp"></td>
+    <td class="holding-subtotal mono">0</td>
+    <td><button type="button" class="btn danger small remove-holding">删除</button></td>
+  </tr>
+</template>
+
+<datalist id="fund-name-options"></datalist>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const initial = {{ initial|tojson }};
+  const fundList = document.getElementById('fund-list');
+  const fundTemplate = document.getElementById('fund-template');
+  const holdingTemplate = document.getElementById('holding-template');
+  const addFundBtn = document.getElementById('add-fund');
+  const countLabel = document.getElementById('fund-count');
+  const saveForm = document.getElementById('save-form');
+  const payloadInput = document.getElementById('payload-input');
+  const errorBox = document.getElementById('editor-errors');
+  const errorList = document.getElementById('editor-error-list');
+  const nameOptions = document.getElementById('fund-name-options');
+
+  function makeHolding(data) {
+    const row = holdingTemplate.content.firstElementChild.cloneNode(true);
+    row.querySelector('.holding-kind').value = data.kind === 'fund' ? 'fund' : 'issuer';
+    row.querySelector('.holding-name').value = data.name || '';
+    row.querySelector('.holding-weight').value = data.weight_bp ?? '';
+    row.querySelector('.remove-holding').addEventListener('click', () => {
+      row.remove();
+      refresh();
+    });
+    row.querySelectorAll('input, select').forEach(el => el.addEventListener('input', refresh));
+    return row;
+  }
+
+  function makeFund(data) {
+    const node = fundTemplate.content.firstElementChild.cloneNode(true);
+    node.querySelector('.fund-name').value = data.name || '';
+    const disclosed = node.querySelector('.fund-disclosed');
+    disclosed.checked = data.disclosed !== false;
+    const body = node.querySelector('.holding-body');
+    (data.holdings || []).forEach(h => body.appendChild(makeHolding(h)));
+    node.querySelector('.add-holding').addEventListener('click', () => {
+      body.appendChild(makeHolding({ kind: 'issuer', name: '', weight_bp: '' }));
+      refresh();
+    });
+    node.querySelector('.remove-fund').addEventListener('click', () => {
+      node.remove();
+      refresh();
+    });
+    node.querySelector('.fund-name').addEventListener('input', refresh);
+    disclosed.addEventListener('change', refresh);
+    return node;
+  }
+
+  function collect() {
+    const funds = [];
+    fundList.querySelectorAll('.fund').forEach((node, index) => {
+      node.querySelector('.fund-index').textContent = `基金 ${index + 1}`;
+      const disclosed = node.querySelector('.fund-disclosed').checked;
+      const holdings = [];
+      node.querySelectorAll('.holding-row').forEach(row => {
+        const rawWeight = row.querySelector('.holding-weight').value.trim();
+        holdings.push({
+          kind: row.querySelector('.holding-kind').value,
+          name: row.querySelector('.holding-name').value,
+          weight_bp_raw: rawWeight,
+        });
+      });
+      funds.push({
+        name: node.querySelector('.fund-name').value,
+        disclosed,
+        holdings,
+      });
+    });
+    return funds;
+  }
+
+  function refresh() {
+    const funds = collect();
+    const names = new Set(funds.filter(f => f.name.trim()).map(f => f.name.trim().toLowerCase()));
+    nameOptions.innerHTML = '';
+    funds.forEach(f => {
+      if (!f.name.trim()) return;
+      const opt = document.createElement('option');
+      opt.value = f.name.trim();
+      nameOptions.appendChild(opt);
+    });
+
+    const nodes = fundList.querySelectorAll('.fund');
+    nodes.forEach((node, index) => {
+      const fund = funds[index];
+      const disclosed = node.querySelector('.fund-disclosed').checked;
+      node.classList.toggle('is-undisclosed', !disclosed);
+      node.querySelector('.undisclosed-note').hidden = disclosed;
+      node.querySelector('.holdings').hidden = !disclosed;
+      let sum = 0;
+      node.querySelectorAll('.holding-row').forEach((row, j) => {
+        const h = fund.holdings[j];
+        const weight = /^[0-9]+$/.test(h.weight_bp_raw) ? parseInt(h.weight_bp_raw, 10) : 0;
+        sum += weight;
+        row.querySelector('.holding-subtotal').textContent = weight ? `${weight} bp` : '—';
+      });
+      const sumNode = node.querySelector('.fund-sum');
+      const hint = node.querySelector('.sum-hint');
+      sumNode.textContent = sum;
+      if (!disclosed) {
+        hint.textContent = '';
+        node.querySelector('.fund-sum').textContent = '—';
+      } else if (sum === 10000) {
+        hint.textContent = ' ✓';
+        hint.className = 'sum-hint ok';
+      } else {
+        hint.textContent = `（应为 10000，差 ${10000 - sum}）`;
+        hint.className = 'sum-hint warn';
+      }
+    });
+    countLabel.textContent = nodes.length;
+    addFundBtn.disabled = nodes.length >= 16;
+  }
+
+  function problems() {
+    const errors = [];
+    const funds = collect();
+    const name = document.getElementById('portfolio-name').value.trim();
+    if (!name) errors.push('请填写组合名称。');
+    if (!funds.length) errors.push('请至少添加 1 只基金。');
+    if (funds.length > 16) errors.push('最多只能录入 16 只基金。');
+    const keys = new Map();
+    funds.forEach((fund, i) => {
+      const label = fund.name.trim() ? `基金「${fund.name.trim()}」` : `基金 ${i + 1}`;
+      if (!fund.name.trim()) errors.push(`基金 ${i + 1}：名称不能为空。`);
+      const key = fund.name.trim().toLowerCase();
+      if (key && keys.has(key)) errors.push(`${label}：名称重复。`);
+      keys.set(key, true);
+      if (!fund.disclosed) return;
+      if (!fund.holdings.length) {
+        errors.push(`${label}：已披露但没有持仓；请录入持仓或取消勾选「已披露」。`);
+        return;
+      }
+      let sum = 0;
+      fund.holdings.forEach((h, j) => {
+        const hlabel = `${label} 第 ${j + 1} 笔持仓`;
+        if (!h.name.trim()) errors.push(`${hlabel}：请填写名称。`);
+        if (!/^[0-9]+$/.test(h.weight_bp_raw)) {
+          errors.push(`${hlabel}：权重必须为整数基点。`);
+        } else {
+          const weight = parseInt(h.weight_bp_raw, 10);
+          if (weight <= 0 || weight > 10000) errors.push(`${hlabel}：权重应在 1–10000 bp 之间。`);
+          sum += weight;
+        }
+      });
+      if (sum !== 10000) errors.push(`${label}：持仓合计 ${sum} bp，必须等于 10000 bp。`);
+    });
+    funds.forEach((fund, i) => {
+      if (!fund.disclosed) return;
+      const label = fund.name.trim() ? `基金「${fund.name.trim()}」` : `基金 ${i + 1}`;
+      fund.holdings.forEach((h, j) => {
+        if (h.kind === 'fund' && h.name.trim() && !keys.has(h.name.trim().toLowerCase())) {
+          errors.push(`${label} 第 ${j + 1} 笔持仓：所持基金「${h.name.trim()}」不在基金列表中。`);
+        }
+      });
+    });
+    return errors;
+  }
+
+  function payload() {
+    const funds = collect().map(f => ({
+      name: f.name.trim(),
+      disclosed: f.disclosed,
+      holdings: f.disclosed ? f.holdings.map(h => ({
+        kind: h.kind,
+        name: h.name.trim(),
+        weight_bp: /^[0-9]+$/.test(h.weight_bp_raw) ? parseInt(h.weight_bp_raw, 10) : h.weight_bp_raw,
+      })) : [],
+    }));
+    return { name: document.getElementById('portfolio-name').value.trim(), funds };
+  }
+
+  addFundBtn.addEventListener('click', () => {
+    if (fundList.querySelectorAll('.fund').length >= 16) return;
+    fundList.appendChild(makeFund({ name: '', disclosed: true, holdings: [{ kind: 'issuer', name: '', weight_bp: '' }] }));
+    refresh();
+  });
+
+  saveForm.addEventListener('submit', event => {
+    const errors = problems();
+    if (errors.length) {
+      event.preventDefault();
+      errorList.innerHTML = '';
+      errors.forEach(e => {
+        const li = document.createElement('li');
+        li.textContent = e;
+        errorList.appendChild(li);
+      });
+      errorBox.hidden = false;
+      if (typeof errorBox.scrollIntoView === 'function') {
+        errorBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+    errorBox.hidden = true;
+    payloadInput.value = JSON.stringify(payload());
+  });
+
+  document.getElementById('portfolio-name').value = initial.name || '';
+  (initial.funds || []).forEach(f => fundList.appendChild(makeFund(f)));
+  if (!fundList.querySelectorAll('.fund').length) {
+    fundList.appendChild(makeFund({ name: '', disclosed: true, holdings: [{ kind: 'issuer', name: '', weight_bp: '' }] }));
+  }
+  refresh();
+})();
+</script>
+{% endblock %}
